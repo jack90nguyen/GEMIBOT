@@ -4,7 +4,13 @@ const path = require("path");
 const { log } = require("./logger");
 const { MESSAGES, getReactionEmoji } = require("./constants");
 const { sendPrompt } = require("./gemini");
-const { bot, reactToMessage, sendFileToTelegram } = require("./telegram");
+const {
+  bot,
+  reactToMessage,
+  sendFileToTelegram,
+  isNetworkError,
+  retryOnNetworkError,
+} = require("./telegram");
 const { parseSystemTags } = require("./tags");
 
 // ─── Conversation logging ────────────────────────────────────────────────────
@@ -97,10 +103,22 @@ function splitMessage(text, limit = TELEGRAM_MAX_LEN) {
   return chunks;
 }
 
+// Lỗi mạng → retry. Lỗi khác (vd Markdown sai → 400) vẫn fallback sang plain text như cũ.
+function sendChunk(chatId, chunk, opts) {
+  return retryOnNetworkError(
+    () =>
+      bot.sendMessage(chatId, chunk, opts).catch((err) => {
+        if (isNetworkError(err)) throw err;
+        return bot.sendMessage(chatId, chunk);
+      }),
+    "sendMessage",
+  );
+}
+
 function defaultTelegramReply(chatId) {
   const send = async (content, opts = {}) => {
     for (const chunk of splitMessage(content)) {
-      await bot.sendMessage(chatId, chunk, opts).catch(() => bot.sendMessage(chatId, chunk));
+      await sendChunk(chatId, chunk, opts);
     }
   };
   return {

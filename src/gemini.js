@@ -13,6 +13,9 @@ let currentSessionId = null;
 const pendingRequests = new Map();
 const pendingPrompts = new Map(); // sessionId -> { chunks[] }
 
+// Text trạng thái retry của pi-acp 0.0.34 (formatAutoRetryMessage / auto_retry_end)
+const RETRY_STATUS = /^(Retrying( \(attempt \d+\/\d+, waiting \d+s\))?\.\.\.|Retry finished, resuming\.)$/;
+
 let intentionalRestart = false;
 let exitListener = null;
 
@@ -47,6 +50,8 @@ function attachReadline() {
         );
 
         if (sessionUpdate === "agent_message_chunk" && content) {
+          // pi-acp báo trạng thái auto-retry bằng message chunk → không ghép vào câu trả lời
+          if (RETRY_STATUS.test(content.text || "")) return;
           if (content.type === "text" && content.text) {
             pending.chunks.push(content.text);
           }

@@ -116,6 +116,27 @@ async function reactToMessage(chatId, messageId, emoji) {
   }
 }
 
+// ─── Network retry ────────────────────────────────────────────────────────────
+
+// Lỗi mạng tới Telegram (EFATAL bọc ETIMEDOUT/ECONNRESET) → gửi lại, không thì mất tin.
+const SEND_RETRY_DELAYS = [2000, 5000, 10000];
+
+function isNetworkError(err) {
+  return err?.code === "EFATAL" || /etimedout|econnreset/i.test(err?.message || "");
+}
+
+async function retryOnNetworkError(fn, label) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= SEND_RETRY_DELAYS.length || !isNetworkError(err)) throw err;
+      log(`[TELEGRAM] ${label} failed, retry ${attempt + 1}/${SEND_RETRY_DELAYS.length}: ${err.message}`);
+      await new Promise((r) => setTimeout(r, SEND_RETRY_DELAYS[attempt]));
+    }
+  }
+}
+
 // ─── File Sending ─────────────────────────────────────────────────────────────
 
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
@@ -131,12 +152,15 @@ async function sendFileToTelegram(chatId, filePath) {
   }
 
   const ext = path.extname(absPath).toLowerCase();
+  const caption = { caption: path.basename(absPath) };
   try {
-    if (IMAGE_EXTS.has(ext)) {
-      await bot.sendPhoto(chatId, absPath, { caption: path.basename(absPath) });
-    } else {
-      await bot.sendDocument(chatId, absPath, { caption: path.basename(absPath) });
-    }
+    await retryOnNetworkError(
+      () =>
+        IMAGE_EXTS.has(ext)
+          ? bot.sendPhoto(chatId, absPath, caption)
+          : bot.sendDocument(chatId, absPath, caption),
+      "sendFile",
+    );
     log(`[FILE] Sent ${absPath} to chatId=${chatId}`);
     return true;
   } catch (err) {
@@ -227,4 +251,4 @@ function setupMessageHandler(enqueue, getSessionId, handleCommand) {
   });
 }
 
-module.exports = { bot, TELEGRAM_ENABLED, reactToMessage, sendFileToTelegram, setupMessageHandler, getLastChatId, initBotInfo, loadState, saveState, appendSession };
+module.exports = { bot, TELEGRAM_ENABLED, reactToMessage, sendFileToTelegram, isNetworkError, retryOnNetworkError, setupMessageHandler, getLastChatId, initBotInfo, loadState, saveState, appendSession };
