@@ -1,5 +1,10 @@
 require("dotenv").config();
 
+// Server không có IPv6 nhưng DNS Telegram trả cả AAAA → happy-eyeballs (timeout 250ms)
+// nhảy sang IPv6 chết khi IPv4 chậm → AggregateError ETIMEDOUT. Ép đi thẳng IPv4.
+require("dns").setDefaultResultOrder("ipv4first");
+require("net").setDefaultAutoSelectFamily(false);
+
 const { log } = require("./src/logger");
 const { MESSAGES, getBotName } = require("./src/constants");
 const gemini = require("./src/gemini");

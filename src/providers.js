@@ -15,15 +15,32 @@ const PROVIDERS = {
   claude: {
     name: "claude",
     label: "Claude Code CLI",
-    // Tương đương `claude --dangerously-skip-permissions`: adapter claude-code-acp
+    // Tương đương `claude --dangerously-skip-permissions`: adapter claude-agent-acp
     // không nhận cờ CLI, nên phải set permission mode qua ACP sau khi session/new.
     permissionMode: "bypassPermissions",
-    // Model set qua ACP (session/set_model) sau session/new, không qua CLI.
-    modelVia: "acp",
+    // Model set qua ACP (session/set_config_option, configId "model") sau session/new.
+    // Adapter claude-agent-acp đã bỏ session/set_model.
+    modelVia: "config",
     buildSpawn() {
       return {
-        command: path.join(ACP_BIN_DIR, "claude-code-acp"),
+        command: path.join(ACP_BIN_DIR, "claude-agent-acp"),
         args: [],
+      };
+    },
+  },
+  pi: {
+    name: "pi",
+    label: "Pi Agent",
+    // Không set permissionMode: pi không hỏi permission, và session/set_mode của
+    // pi-acp là thinking level chứ không phải permission.
+    // Model dạng "provider/model" (vd google/gemini-4-argon), set qua set_config_option.
+    modelVia: "config",
+    buildSpawn() {
+      return {
+        command: path.join(ACP_BIN_DIR, "pi-acp"),
+        args: [],
+        // pi-acp mặc định gọi `pi` trong PATH — trỏ về bản cài local.
+        env: { PI_ACP_PI_COMMAND: path.join(ACP_BIN_DIR, "pi") },
       };
     },
   },

@@ -1,8 +1,27 @@
+const { execFile } = require("child_process");
+const os = require("os");
+const path = require("path");
 const { log } = require("./logger");
 const { MESSAGES, getReactionEmoji } = require("./constants");
 const { sendPrompt } = require("./gemini");
-const { bot, reactToMessage, sendFileToTelegram } = require("./telegram");
+const {
+  bot,
+  reactToMessage,
+  sendFileToTelegram,
+  isNetworkError,
+  retryOnNetworkError,
+} = require("./telegram");
 const { parseSystemTags } = require("./tags");
+
+// ─── Conversation logging ────────────────────────────────────────────────────
+const DB_SCRIPT = path.join(os.homedir(), ".agents/skills/personal-db/db.sh");
+
+function logConversation(role, content, source) {
+  if (!content || content.length === 0) return;
+  execFile("bash", [DB_SCRIPT, "add-conversation", role, content, source], { timeout: 5000 }, (err) => {
+    if (err) log(`[CONV] Failed to log ${role} message: ${err.message}`);
+  });
+}
 
 const messageQueue = [];
 let isProcessing = false;
@@ -84,10 +103,22 @@ function splitMessage(text, limit = TELEGRAM_MAX_LEN) {
   return chunks;
 }
 
+// Lỗi mạng → retry. Lỗi khác (vd Markdown sai → 400) vẫn fallback sang plain text như cũ.
+function sendChunk(chatId, chunk, opts) {
+  return retryOnNetworkError(
+    () =>
+      bot.sendMessage(chatId, chunk, opts).catch((err) => {
+        if (isNetworkError(err)) throw err;
+        return bot.sendMessage(chatId, chunk);
+      }),
+    "sendMessage",
+  );
+}
+
 function defaultTelegramReply(chatId) {
   const send = async (content, opts = {}) => {
     for (const chunk of splitMessage(content)) {
-      await bot.sendMessage(chatId, chunk, opts).catch(() => bot.sendMessage(chatId, chunk));
+      await sendChunk(chatId, chunk, opts);
     }
   };
   return {
@@ -103,8 +134,13 @@ function defaultTelegramReply(chatId) {
 
 async function handleJob(job) {
   const { chatId, promptText, prefix = "", reply } = job;
+  const isCron = prefix.startsWith("⏰");
+  const source = chatId === "__web__" ? "web" : "telegram";
 
   try {
+    // Log user message (skip cronjob prompts)
+    if (!isCron) logConversation("user", promptText, source);
+
     const { text: responseText } = await sendPromptWithRetry(promptText, reply);
 
     if (!responseText) {
@@ -114,6 +150,9 @@ async function handleJob(job) {
     }
 
     const { cleanText, systemReply, filesToSend } = parseSystemTags(responseText, chatId);
+
+    // Log bot response (skip cronjob responses)
+    if (!isCron && cleanText) logConversation("bot", cleanText, source);
 
     if (cleanText) {
       log(`[QUEUE] Gửi phản hồi, length=${cleanText.length}`);

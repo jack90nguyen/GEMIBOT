@@ -13,6 +13,9 @@ let currentSessionId = null;
 const pendingRequests = new Map();
 const pendingPrompts = new Map(); // sessionId -> { chunks[] }
 
+// Text trạng thái retry của pi-acp 0.0.34 (formatAutoRetryMessage / auto_retry_end)
+const RETRY_STATUS = /^(Retrying( \(attempt \d+\/\d+, waiting \d+s\))?\.\.\.|Retry finished, resuming\.)$/;
+
 let intentionalRestart = false;
 let exitListener = null;
 
@@ -47,6 +50,8 @@ function attachReadline() {
         );
 
         if (sessionUpdate === "agent_message_chunk" && content) {
+          // pi-acp báo trạng thái auto-retry bằng message chunk → không ghép vào câu trả lời
+          if (RETRY_STATUS.test(content.text || "")) return;
           if (content.type === "text" && content.text) {
             pending.chunks.push(content.text);
           }
@@ -77,10 +82,11 @@ function attachReadline() {
 
 function spawnGemini(model) {
   currentModel = model || null;
-  const { command, args } = currentProvider.buildSpawn({ model: currentModel });
+  const { command, args, env } = currentProvider.buildSpawn({ model: currentModel });
 
   geminiProcess = spawn(command, args, {
     stdio: ["pipe", "pipe", "inherit"],
+    env: { ...process.env, ...env },
     detached: true, // tạo process group riêng để kill được cả con cháu khi restart
   });
 
@@ -179,13 +185,24 @@ async function applyPermissionMode() {
   log(`[ACP] Permission mode set: ${currentProvider.permissionMode}`);
 }
 
-// Gemini nhận model qua CLI `-m` lúc spawn (buildSpawn). Claude/Codex set qua ACP.
+// Gemini nhận model qua CLI `-m` lúc spawn (buildSpawn).
+// Codex set qua session/set_model, Claude qua session/set_config_option.
 async function applyModel() {
-  if (currentProvider.modelVia !== "acp" || !currentModel || !currentSessionId) return;
-  await sendToGemini("session/set_model", {
-    sessionId: currentSessionId,
-    modelId: currentModel,
-  });
+  if (!currentModel || !currentSessionId) return;
+  if (currentProvider.modelVia === "acp") {
+    await sendToGemini("session/set_model", {
+      sessionId: currentSessionId,
+      modelId: currentModel,
+    });
+  } else if (currentProvider.modelVia === "config") {
+    await sendToGemini("session/set_config_option", {
+      sessionId: currentSessionId,
+      configId: "model",
+      value: currentModel,
+    });
+  } else {
+    return;
+  }
   log(`[ACP] Model set: ${currentModel}`);
 }
 
